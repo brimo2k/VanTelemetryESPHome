@@ -1,0 +1,150 @@
+esphome:
+  name: vantelemetry
+  platformio_options:
+    build_flags: -DBOARD_HAS_PSRAM
+    board_build.arduino.memory_type: qio_opi
+    board_build.f_flash: 80000000L
+    board_build.flash_mode: qio 
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: arduino
+
+# Enable logging
+logger:
+  level: WARN
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: "lwbGJr7GAEohuMHW/+yrP1DE8hX2IENq+uEpnoH2VPk="
+
+ota:
+  - platform: esphome
+    password: "e01d8299a214c8bf1cb4146749141dd1"
+
+wifi:
+  ssid: mywifi
+  password: wifi_password123
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "Vantelemetry Fallback Hotspot"
+    password: "dustymustache"
+
+captive_portal:
+
+i2c:
+  sda: GPIO5
+  scl: GPIO6
+  scan: true
+
+uart:
+  id: gps_uart
+  tx_pin: GPIO43
+  rx_pin: GPIO44
+  baud_rate: 9600
+
+globals:
+  - id: pitch_offset
+    type: float
+    restore_value: true
+    initial_value: '0.0'
+  - id: roll_offset
+    type: float
+    restore_value: true
+    initial_value: '0.0'
+
+sensor:
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 60s
+
+# Uptime
+  - platform: uptime
+    name: "Uptime"
+
+# Internal temp (ESP32 die)
+  - platform: internal_temperature
+    name: "ESP32 Temperature"
+    update_interval: 60s
+
+  - platform: mpu6050
+    address: 0x68
+    accel_x:
+      name: "Gravity Reference"
+      id: accel_gravity
+      internal: true
+      filters:
+        - sliding_window_moving_average:
+            window_size: 5
+            send_every: 1
+    accel_y:
+      name: "Pitch Axis"
+      id: accel_pitch
+      internal: true
+      filters:
+        - sliding_window_moving_average:
+            window_size: 5
+            send_every: 1
+    accel_z:
+      name: "Roll Axis"
+      id: accel_roll
+      internal: true
+      filters:
+        - sliding_window_moving_average:
+            window_size: 5
+            send_every: 1
+    update_interval: 1s
+
+  - platform: template
+    name: "Pitch"
+    unit_of_measurement: "°"
+    accuracy_decimals: 1
+    filters:
+      - delta: 0.5
+    lambda: |-
+      float raw = atan2(id(accel_pitch).state, id(accel_gravity).state) * 180.0 / PI;
+      return raw - id(pitch_offset);
+    update_interval: 1s
+
+  - platform: template
+    name: "Roll"
+    unit_of_measurement: "°"
+    accuracy_decimals: 1
+    filters:
+      - delta: 0.5
+    lambda: |-
+      float raw = atan2(id(accel_roll).state, id(accel_gravity).state) * 180.0 / PI;
+      return raw - id(roll_offset);
+    update_interval: 1s
+
+button:
+  - platform: template
+    name: "Zero Level"
+    on_press:
+      - globals.set:
+          id: pitch_offset
+          value: !lambda 'return atan2(id(accel_pitch).state, id(accel_gravity).state) * 180.0 / PI;'
+      - globals.set:
+          id: roll_offset
+          value: !lambda 'return atan2(id(accel_roll).state, id(accel_gravity).state) * 180.0 / PI;'
+
+gps:
+  uart_id: gps_uart
+  latitude:
+    name: "Latitude"
+  longitude:
+    name: "Longitude"
+  speed:
+    name: "Speed"
+  course:
+    name: "Course"
+  altitude:
+    name: "Altitude"
+  satellites:
+    name: "Satellites"
+  hdop:
+    name: "HDOP"
+  update_interval: 30s
